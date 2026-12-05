@@ -3,9 +3,14 @@ self:
 let
   cfg = config.services.swarmhealth;
   jsonFormat = pkgs.formats.json { };
-  effectiveSettings = cfg.settings // lib.optionalAttrs cfg.mirror.enable {
-    mirror = { dir = cfg.mirror.path; };
-  };
+  effectiveSettings = cfg.settings
+    // lib.optionalAttrs cfg.mirror.enable {
+      mirror = { dir = cfg.mirror.path; concurrency = cfg.mirror.concurrency; };
+      populate = { from_mirror = cfg.populateFromMirror; };
+    }
+    // lib.optionalAttrs (cfg.scrape.collections != [ ] || cfg.scrape.limit != 0) {
+      scrape = { collections = cfg.scrape.collections; limit = cfg.scrape.limit; };
+    };
   configFile =
     if cfg.configFile != null
     then cfg.configFile
@@ -139,6 +144,38 @@ in
         type = lib.types.str;
         default = "daily";
         description = "systemd OnCalendar for the mirror timer.";
+      };
+
+      concurrency = lib.mkOption {
+        type = lib.types.ints.positive;
+        default = 16;
+        description = "Parallel .torrent downloads during a mirror run.";
+      };
+    };
+
+    populateFromMirror = lib.mkOption {
+      type = lib.types.bool;
+      default = cfg.mirror.enable;
+      defaultText = lib.literalExpression "config.services.swarmhealth.mirror.enable";
+      description = ''
+        Have `populate` read the local mirror directory (file://, disk-speed)
+        instead of fetching from the network source. Every .torrent in the
+        mirror is parsed into the DB, one localdir collection per mirror subdir.
+      '';
+    };
+
+    scrape = {
+      collections = lib.mkOption {
+        type = lib.types.listOf lib.types.str;
+        default = [ ];
+        example = [ "scimag" ];
+        description = "Only health-scrape torrents in these collections; empty means all.";
+      };
+
+      limit = lib.mkOption {
+        type = lib.types.ints.unsigned;
+        default = 0;
+        description = "Cap the number of torrents scraped per run; 0 means no cap.";
       };
     };
   };

@@ -57,19 +57,31 @@ StateDirectory, and (when `nginx.enable`) an nginx virtual host serving
 collections, store path, concurrency, etc. — it is rendered to `config.json` in
 the store.
 
-To also keep a full local copy of every `.torrent`, enable the mirror:
+Recommended: mirror every collection to disk once, feed the DB from that local
+copy, and health-scrape only a subset:
 
 ```nix
-services.swarmhealth.mirror = {
-  enable = true;
-  path = "/var/lib/swarmhealth/mirror";   # on the persistent state volume
-  schedule = "daily";
+services.swarmhealth = {
+  mirror = {
+    enable = true;
+    path = "/var/lib/swarmhealth/mirror";   # on the persistent state volume
+    schedule = "daily";
+    concurrency = 16;                        # parallel downloads
+  };
+  populateFromMirror = true;                 # populate reads mirror (file://), not the network
+  scrape = {
+    collections = [ "scimag" ];              # health-probe only these; DB still holds all
+    limit = 0;                               # 0 = no cap
+  };
 };
 ```
 
-This adds a `swarmhealth-mirror` service + timer running `swarmhealth mirror`,
-which downloads every `.torrent` the source enumerates into `path` (skipping
-files already present).
+With this, `swarmhealth-mirror` downloads every `.torrent` into `path`
+(concurrently, skipping files already present), `populate` parses the whole
+local mirror into the DB (disk-speed, every infohash), and `scrape` probes
+tracker/DHT health for just the chosen collections. `populateFromMirror`
+defaults to the value of `mirror.enable`; an empty `scrape.collections` scrapes
+everything.
 
 ### vendorHash
 

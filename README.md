@@ -39,8 +39,23 @@ cp config.example.json config.json   # then edit the collection URLs
 ```
 
 `mirror` reuses the same source enumeration and fetcher to save every `.torrent`
-locally (skipping files already present), so a full local copy of a collection
-needs no extra tooling.
+locally (skipping files already present), concurrently (`mirror.concurrency`), so
+a full local copy of a collection needs no extra tooling.
+
+### Recommended pipeline (mirror once, work off it)
+
+Fetching every `.torrent` over the network repeatedly is slow. Instead, mirror
+the collections once, then feed the DB from that local copy:
+
+1. `mirror` — download all `.torrent` files to `mirror.dir` (network; one-time
+   plus incremental).
+2. `populate` with `"populate": {"from_mirror": true}` — reads `mirror.dir`
+   (`file://`, disk-speed) and parses **every** torrent into the DB, one
+   collection per mirror subdirectory. No network, so all infohashes land fast.
+3. `scrape` — the only ongoing network cost (tracker + DHT). Restrict it with
+   `"scrape": {"collections": ["scimag"], "limit": 0}` so the DB can hold every
+   torrent while health is probed over just a subset.
+4. `output` — render.
 
 ## Layout
 

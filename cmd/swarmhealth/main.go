@@ -2,10 +2,12 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -84,7 +86,7 @@ func openStore(cfg *config.Config) (store.Store, error) {
 }
 
 func runPopulate(ctx context.Context, cfg *config.Config, st store.Store) error {
-	src, err := source.New(cfg.Source.Type, cfg.Source.Params)
+	src, err := populateSource(cfg)
 	if err != nil {
 		return err
 	}
@@ -153,6 +155,7 @@ func runScrape(ctx context.Context, cfg *config.Config, st store.Store) error {
 	if err != nil {
 		return err
 	}
+	torrents = selectForScrape(torrents, cfg.Scrape)
 
 	prober, err := health.New(health.Config{
 		TrackerTimeout: time.Duration(cfg.Health.TrackerTimeoutSec) * time.Second,
@@ -212,7 +215,7 @@ func runMirror(ctx context.Context, cfg *config.Config) error {
 		return err
 	}
 	fc := fetch.New(30*time.Second, 2)
-	st, err := mirror.Run(ctx, cfg.Mirror.Dir, refs, fc, func(ref source.Ref, err error) {
+	st, err := mirror.Run(ctx, cfg.Mirror.Dir, refs, fc, cfg.Mirror.Concurrency, func(ref source.Ref, err error) {
 		fmt.Fprintf(os.Stderr, "mirror %s: %v\n", ref.FileName, err)
 	})
 	if err != nil {
@@ -221,6 +224,63 @@ func runMirror(ctx context.Context, cfg *config.Config) error {
 	fmt.Printf("mirror: %d refs, %d saved, %d skipped, %d missing, %d failed\n",
 		len(refs), st.Saved, st.Skipped, st.Missing, st.Failed)
 	return nil
+}
+
+func populateSource(cfg *config.Config) (source.Source, error) {
+	if cfg.Populate.FromMirror {
+		if cfg.Mirror.Dir == "" {
+			return nil, fmt.Errorf("populate.from_mirror is set but mirror.dir is empty")
+		}
+		params, err := mirrorLocaldirParams(cfg.Mirror.Dir)
+		if err != nil {
+			return nil, err
+		}
+		return source.New("localdir", params)
+	}
+	return source.New(cfg.Source.Type, cfg.Source.Params)
+}
+
+func mirrorLocaldirParams(dir string) (json.RawMessage, error) {
+	type coll struct {
+		Dir       string `json:"dir"`
+		Recursive bool   `json:"recursive,omitempty"`
+	}
+	collections := map[string]coll{}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, fmt.Errorf("read mirror dir %q: %w", dir, err)
+	}
+	for _, e := range entries {
+		if e.IsDir() {
+			collections[e.Name()] = coll{Dir: filepath.Join(dir, e.Name())}
+		}
+	}
+	if len(collections) == 0 {
+		collections[filepath.Base(dir)] = coll{Dir: dir, Recursive: true}
+	}
+	return json.Marshal(struct {
+		Collections map[string]coll `json:"collections"`
+	}{Collections: collections})
+}
+
+func selectForScrape(torrents []store.Torrent, sc config.ScrapeConfig) []store.Torrent {
+	if len(sc.Collections) > 0 {
+		keep := map[string]bool{}
+		for _, c := range sc.Collections {
+			keep[c] = true
+		}
+		var filtered []store.Torrent
+		for _, t := range torrents {
+			if keep[t.Collection] {
+				filtered = append(filtered, t)
+			}
+		}
+		torrents = filtered
+	}
+	if sc.Limit > 0 && len(torrents) > sc.Limit {
+		torrents = torrents[:sc.Limit]
+	}
+	return torrents
 }
 
 func runOutput(cfg *config.Config, st store.Store) error {

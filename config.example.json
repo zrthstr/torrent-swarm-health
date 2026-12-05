@@ -26,6 +26,14 @@
     "html": "output/index.html"
   },
   "mirror": {
-    "dir": "mirror"
+    "dir": "mirror",
+    "concurrency": 16
+  },
+  "populate": {
+    "from_mirror": true
+  },
+  "scrape": {
+    "collections": ["scimag"],
+    "limit": 0
   }
 }

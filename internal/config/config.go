@@ -8,11 +8,13 @@ import (
 )
 
 type Config struct {
-	Source SourceConfig `json:"source"`
-	Health HealthConfig `json:"health"`
-	Store  StoreConfig  `json:"store"`
-	Output OutputConfig `json:"output"`
-	Mirror MirrorConfig `json:"mirror"`
+	Source   SourceConfig   `json:"source"`
+	Health   HealthConfig   `json:"health"`
+	Store    StoreConfig    `json:"store"`
+	Output   OutputConfig   `json:"output"`
+	Mirror   MirrorConfig   `json:"mirror"`
+	Populate PopulateConfig `json:"populate"`
+	Scrape   ScrapeConfig   `json:"scrape"`
 }
 
 type SourceConfig struct {
@@ -38,7 +40,17 @@ type OutputConfig struct {
 }
 
 type MirrorConfig struct {
-	Dir string `json:"dir"`
+	Dir         string `json:"dir"`
+	Concurrency int    `json:"concurrency"`
+}
+
+type PopulateConfig struct {
+	FromMirror bool `json:"from_mirror"`
+}
+
+type ScrapeConfig struct {
+	Collections []string `json:"collections"`
+	Limit       int      `json:"limit"`
 }
 
 func Load(path string) (*Config, error) {
@@ -68,6 +80,9 @@ func (c *Config) applyDefaults() {
 	}
 	if c.Health.Concurrency == 0 {
 		c.Health.Concurrency = 8
+	}
+	if c.Mirror.Concurrency == 0 {
+		c.Mirror.Concurrency = 8
 	}
 	if c.Store.Type == "" {
 		c.Store.Type = "json"

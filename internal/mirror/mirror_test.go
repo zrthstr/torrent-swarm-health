@@ -30,7 +30,7 @@ func TestRun(t *testing.T) {
 	fc := fetch.New(5*time.Second, 0)
 	dst := t.TempDir()
 
-	st, err := Run(context.Background(), dst, refs, fc, nil)
+	st, err := Run(context.Background(), dst, refs, fc, 4, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -49,7 +49,7 @@ func TestRun(t *testing.T) {
 		}
 	}
 
-	st2, err := Run(context.Background(), dst, refs, fc, nil)
+	st2, err := Run(context.Background(), dst, refs, fc, 4, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -59,7 +59,7 @@ func TestRun(t *testing.T) {
 }
 
 func TestRunEmptyDir(t *testing.T) {
-	if _, err := Run(context.Background(), "", nil, fetch.New(time.Second, 0), nil); err == nil {
+	if _, err := Run(context.Background(), "", nil, fetch.New(time.Second, 0), 4, nil); err == nil {
 		t.Error("empty dir should error")
 	}
 }
