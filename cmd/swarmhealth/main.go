@@ -88,10 +88,23 @@ func runPopulate(ctx context.Context, cfg *config.Config, st store.Store) error 
 	}
 	fc := fetch.New(15*time.Second, 2)
 
-	var added, missing, failed int
+	known := map[string]bool{}
+	if existing, err := st.List(); err == nil {
+		for _, t := range existing {
+			if t.URL != "" {
+				known[t.URL] = true
+			}
+		}
+	}
+
+	var added, skipped, missing, failed int
 	for _, ref := range refs {
 		if err := ctx.Err(); err != nil {
 			break
+		}
+		if known[ref.URL] {
+			skipped++
+			continue
 		}
 		b, err := fc.Get(ctx, ref.URL)
 		if err == fetch.ErrNotFound {
@@ -125,7 +138,7 @@ func runPopulate(ctx context.Context, cfg *config.Config, st store.Store) error 
 		}
 		added++
 	}
-	fmt.Printf("populate: %d refs, %d stored, %d missing, %d failed\n", len(refs), added, missing, failed)
+	fmt.Printf("populate: %d refs, %d stored, %d skipped, %d missing, %d failed\n", len(refs), added, skipped, missing, failed)
 	return nil
 }
 
