@@ -14,12 +14,13 @@ configured directory as a named collection.
 ## Status
 
 Working end to end: config → source → fetch → parse (infohash/trackers/size)
-→ swarm-health probe → JSON store → JSON/HTML output. Probing uses
+→ swarm-health probe → store → JSON/HTML output. Probing uses
 `github.com/anacrolix/torrent` for concurrent UDP/HTTP tracker scraping and
 `github.com/anacrolix/dht` for a DHT swarm peer count.
 
-Remaining: a SQLite store backend (currently JSON) and health history over time
-(currently only the latest reading, keeping per-field maxima).
+Stores: JSON (latest reading only) or SQLite. The SQLite backend also records
+every scrape as a time-series `sample`, so `output` renders a per-torrent
+seeders sparkline in the HTML and a `history` array in the JSON.
 
 ## Build
 

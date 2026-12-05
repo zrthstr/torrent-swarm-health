@@ -37,3 +37,7 @@ type Store interface {
 	Flush() error
 	Close() error
 }
+
+type Historian interface {
+	History(infoHash string, limit int) ([]Health, error)
+}

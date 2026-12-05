@@ -85,4 +85,17 @@ func runStoreContract(t *testing.T, s Store) {
 	if err := s.Flush(); err != nil {
 		t.Fatal(err)
 	}
+
+	if h, ok := s.(Historian); ok {
+		hist, err := h.History("aa", 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(hist) != 2 {
+			t.Fatalf("history len = %d, want 2", len(hist))
+		}
+		if hist[0].Seeders != 5 || hist[1].Seeders != 1 {
+			t.Errorf("history order/values wrong: %+v", hist)
+		}
+	}
 }

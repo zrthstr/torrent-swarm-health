@@ -198,17 +198,38 @@ func runOutput(cfg *config.Config, st store.Store) error {
 	if err != nil {
 		return err
 	}
+	hist, _ := st.(store.Historian)
+
+	rows := make([]output.Row, 0, len(torrents))
+	for _, t := range torrents {
+		row := output.Row{Torrent: t}
+		if hist != nil {
+			if samples, err := hist.History(t.InfoHash, 40); err == nil && len(samples) > 0 {
+				seeders := make([]int, 0, len(samples))
+				for _, s := range samples {
+					row.History = append(row.History, output.HistPoint{
+						At: s.At, Seeders: s.Seeders, Leechers: s.Leechers,
+						Completed: s.Completed, DHTPeers: s.DHTPeers,
+					})
+					seeders = append(seeders, s.Seeders)
+				}
+				row.Sparkline = output.Sparkline(seeders)
+			}
+		}
+		rows = append(rows, row)
+	}
+
 	if cfg.Output.JSON != "" {
-		if err := output.WriteJSON(cfg.Output.JSON, torrents); err != nil {
+		if err := output.WriteJSON(cfg.Output.JSON, rows); err != nil {
 			return err
 		}
 	}
 	if cfg.Output.HTML != "" {
-		if err := output.WriteHTML(cfg.Output.HTML, torrents); err != nil {
+		if err := output.WriteHTML(cfg.Output.HTML, rows); err != nil {
 			return err
 		}
 	}
-	fmt.Printf("output: %d torrents written\n", len(torrents))
+	fmt.Printf("output: %d torrents written\n", len(rows))
 	return nil
 }
 

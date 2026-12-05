@@ -47,6 +47,16 @@ CREATE TABLE IF NOT EXISTS torrent (
 	scrape_success_count INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS torrent_collection ON torrent(collection);
+
+CREATE TABLE IF NOT EXISTS sample (
+	infohash  TEXT NOT NULL,
+	at        TEXT NOT NULL,
+	seeders   INTEGER NOT NULL,
+	leechers  INTEGER NOT NULL,
+	completed INTEGER NOT NULL,
+	dht_peers INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS sample_infohash_at ON sample(infohash, at);
 `
 
 func (s *SQLiteStore) UpsertTorrent(t Torrent) error {
@@ -107,7 +117,14 @@ FROM torrent ORDER BY collection, file_name`)
 }
 
 func (s *SQLiteStore) ApplyHealth(infoHash string, h Health) error {
-	res, err := s.db.Exec(`
+	at := h.At.UTC().Format(time.RFC3339)
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	res, err := tx.Exec(`
 UPDATE torrent SET
 	seeders=max(seeders, ?),
 	leechers=max(leechers, ?),
@@ -116,7 +133,7 @@ UPDATE torrent SET
 	last_scraped=?,
 	scrape_success_count=scrape_success_count+1
 WHERE infohash=?`,
-		h.Seeders, h.Leechers, h.Completed, h.DHTPeers, h.At.UTC().Format(time.RFC3339), infoHash)
+		h.Seeders, h.Leechers, h.Completed, h.DHTPeers, at, infoHash)
 	if err != nil {
 		return err
 	}
@@ -124,7 +141,49 @@ WHERE infohash=?`,
 	if n == 0 {
 		return fmt.Errorf("apply health: unknown infohash %q", infoHash)
 	}
-	return nil
+	if _, err := tx.Exec(`
+INSERT INTO sample (infohash, at, seeders, leechers, completed, dht_peers)
+VALUES (?, ?, ?, ?, ?, ?)`,
+		infoHash, at, h.Seeders, h.Leechers, h.Completed, h.DHTPeers); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func (s *SQLiteStore) History(infoHash string, limit int) ([]Health, error) {
+	q := `SELECT at, seeders, leechers, completed, dht_peers FROM sample WHERE infohash=? ORDER BY at ASC`
+	args := []any{infoHash}
+	if limit > 0 {
+		q = `SELECT at, seeders, leechers, completed, dht_peers FROM sample WHERE infohash=? ORDER BY at DESC LIMIT ?`
+		args = append(args, limit)
+	}
+	rows, err := s.db.Query(q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []Health
+	for rows.Next() {
+		var h Health
+		var at string
+		if err := rows.Scan(&at, &h.Seeders, &h.Leechers, &h.Completed, &h.DHTPeers); err != nil {
+			return nil, err
+		}
+		if ts, err := time.Parse(time.RFC3339, at); err == nil {
+			h.At = ts
+		}
+		out = append(out, h)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if limit > 0 {
+		for i, j := 0, len(out)-1; i < j; i, j = i+1, j-1 {
+			out[i], out[j] = out[j], out[i]
+		}
+	}
+	return out, nil
 }
 
 func (s *SQLiteStore) Flush() error { return nil }

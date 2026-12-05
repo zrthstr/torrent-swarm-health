@@ -10,24 +10,38 @@ import (
 	"github.com/zrthstr/torrent-swarm-health/internal/store"
 )
 
+type HistPoint struct {
+	At        time.Time `json:"at"`
+	Seeders   int       `json:"seeders"`
+	Leechers  int       `json:"leechers"`
+	Completed int       `json:"completed"`
+	DHTPeers  int       `json:"dht_peers"`
+}
+
+type Row struct {
+	store.Torrent
+	History   []HistPoint `json:"history,omitempty"`
+	Sparkline string      `json:"-"`
+}
+
 type view struct {
-	Torrents   []store.Torrent
+	Rows       []Row
 	Generated  time.Time
 	TotalCount int
 }
 
-func WriteJSON(path string, torrents []store.Torrent) error {
+func WriteJSON(path string, rows []Row) error {
 	if err := ensureDir(path); err != nil {
 		return err
 	}
-	b, err := json.MarshalIndent(torrents, "", "  ")
+	b, err := json.MarshalIndent(rows, "", "  ")
 	if err != nil {
 		return err
 	}
 	return os.WriteFile(path, b, 0o644)
 }
 
-func WriteHTML(path string, torrents []store.Torrent) error {
+func WriteHTML(path string, rows []Row) error {
 	if err := ensureDir(path); err != nil {
 		return err
 	}
@@ -41,10 +55,37 @@ func WriteHTML(path string, torrents []store.Torrent) error {
 	}
 	defer f.Close()
 	return tmpl.Execute(f, view{
-		Torrents:   torrents,
+		Rows:       rows,
 		Generated:  time.Now().UTC(),
-		TotalCount: len(torrents),
+		TotalCount: len(rows),
 	})
+}
+
+var sparkLevels = []rune("▁▂▃▄▅▆▇█")
+
+func Sparkline(series []int) string {
+	if len(series) == 0 {
+		return ""
+	}
+	min, max := series[0], series[0]
+	for _, v := range series {
+		if v < min {
+			min = v
+		}
+		if v > max {
+			max = v
+		}
+	}
+	out := make([]rune, len(series))
+	span := max - min
+	for i, v := range series {
+		idx := 0
+		if span > 0 {
+			idx = (v - min) * (len(sparkLevels) - 1) / span
+		}
+		out[i] = sparkLevels[idx]
+	}
+	return string(out)
 }
 
 func ensureDir(path string) error {
@@ -68,6 +109,7 @@ table{border-collapse:collapse;width:100%;font-size:.85rem}
 th,td{border:1px solid #ddd;padding:.3rem .5rem;text-align:left}
 th{background:#f4f4f4}
 td.num{text-align:right;font-variant-numeric:tabular-nums}
+td.spark{font-family:ui-monospace,monospace;letter-spacing:1px;color:#2563eb}
 </style>
 </head>
 <body>
@@ -75,10 +117,10 @@ td.num{text-align:right;font-variant-numeric:tabular-nums}
 <div class="meta">{{.TotalCount}} torrents &middot; generated {{.Generated.Format "2006-01-02 15:04 UTC"}}</div>
 <table>
 <thead>
-<tr><th>Collection</th><th>Name</th><th class="num">Size</th><th class="num">Seeders</th><th class="num">Leechers</th><th class="num">Completed</th><th class="num">DHT</th><th>Last scraped</th></tr>
+<tr><th>Collection</th><th>Name</th><th class="num">Size</th><th class="num">Seeders</th><th class="num">Leechers</th><th class="num">Completed</th><th class="num">DHT</th><th>Seeders trend</th><th>Last scraped</th></tr>
 </thead>
 <tbody>
-{{range .Torrents}}
+{{range .Rows}}
 <tr>
 <td>{{.Collection}}</td>
 <td>{{if .Name}}{{.Name}}{{else}}{{.FileName}}{{end}}</td>
@@ -87,6 +129,7 @@ td.num{text-align:right;font-variant-numeric:tabular-nums}
 <td class="num">{{.Leechers}}</td>
 <td class="num">{{.Completed}}</td>
 <td class="num">{{.DHTPeers}}</td>
+<td class="spark">{{.Sparkline}}</td>
 <td>{{if .LastScraped.IsZero}}&mdash;{{else}}{{.LastScraped.Format "2006-01-02 15:04"}}{{end}}</td>
 </tr>
 {{end}}
