@@ -1,9 +1,16 @@
-# Deploying swarmhealth on f0-server
+# Deploying swarmhealth
 
-Native static binary + systemd timers + nginx serving the static output, matching
-the host's conventions (no Docker; nginx drop-in on the LAN IP with basic auth).
+Two supported paths:
 
-Target layout:
+- **NixOS (declarative)** — add this flake as an input and enable the module.
+  Recommended for a NixOS host.
+- **Native** — a static binary + systemd timers + nginx, on any Linux.
+
+Both run the same thing: `populate` (discover torrents) on a daily timer,
+`scrape` + `output` (probe swarm health, render) on an hourly timer, and nginx
+serving the generated static page with basic auth.
+
+Target layout (native):
 
 ```
 /usr/local/bin/swarmhealth              the binary
@@ -13,10 +20,62 @@ Target layout:
 /var/lib/swarmhealth/public/            generated index.html + torrents.json
 ```
 
-Serving: `http://10.222.10.87:8193/` (LAN only, HTTP, basic auth). Port 8193 was
-chosen because 8192 is taken by pi-web.
+## NixOS (flake + module)
 
-## Build
+The flake exposes `packages.<system>.swarmhealth` (the binary) and
+`nixosModules.swarmhealth` (the service).
+
+```nix
+{
+  inputs.swarmhealth.url = "github:zrthstr/torrent-swarm-health";
+
+  outputs = { self, nixpkgs, swarmhealth, ... }: {
+    nixosConfigurations.myvm = nixpkgs.lib.nixosSystem {
+      system = "x86_64-linux";
+      modules = [
+        swarmhealth.nixosModules.swarmhealth
+        {
+          services.swarmhealth = {
+            enable = true;
+            nginx = {
+              enable = true;
+              listenAddress = "127.0.0.1";   # set to the VM's internal address
+              listenPort = 8193;
+              basicAuthFile = "/etc/nginx/swarmhealth.htpasswd";
+            };
+          };
+        }
+      ];
+    };
+  };
+}
+```
+
+The module creates the `swarmhealth` system user/group, both timers, the
+StateDirectory, and (when `nginx.enable`) an nginx virtual host serving
+`/var/lib/swarmhealth/public`. Override `services.swarmhealth.settings` to change
+collections, store path, concurrency, etc. — it is rendered to `config.json` in
+the store.
+
+### vendorHash
+
+`flake.nix` ships `vendorHash = lib.fakeHash` as a placeholder because the real
+hash can only be produced by Nix. On the first build you will get a hash
+mismatch that prints the correct value:
+
+```
+nix build github:zrthstr/torrent-swarm-health#swarmhealth
+# error: hash mismatch ... got: sha256-XXXX...
+```
+
+Copy the `got:` value into `flake.nix`'s `vendorHash` and rebuild. It only
+changes when `go.mod`/`go.sum` change. (Requires a Go toolchain new enough for
+the `go` directive in `go.mod`; override `buildGoModule`'s `go` if nixpkgs' default
+is older.)
+
+## Native
+
+### Build
 
 ```
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags='-s -w' \
@@ -25,7 +84,7 @@ CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags='-s -w' \
 
 Produces a statically linked binary (pure-Go SQLite via modernc.org/sqlite).
 
-## Install (needs sudo)
+### Install (needs sudo)
 
 ```
 # 1. service account
@@ -54,7 +113,7 @@ sudo systemctl enable --now swarmhealth-populate.timer swarmhealth-refresh.timer
 sudo systemctl start swarmhealth-refresh.service
 ```
 
-## nginx
+### nginx
 
 ```
 # basic-auth user (needs apache htpasswd; otherwise use: openssl passwd -apr1)
@@ -64,16 +123,14 @@ sudo install -m0644 deploy/nginx-swarmhealth.conf /etc/nginx/conf.d/swarmhealth.
 sudo nginx -t && sudo systemctl reload nginx
 ```
 
-Then browse `http://10.222.10.87:8193/`.
+The drop-in listens on `127.0.0.1:8193` as a placeholder; set `listen` to the
+host's own address and reload.
 
 ## Notes
 
-- All health probing is outbound (tracker scrapes + DHT queries). The host is
-  behind a LAN NAT, so inbound DHT reachability is not expected; this does not
-  affect scraping.
+- All health probing is outbound (tracker scrapes + DHT queries). Behind a NAT,
+  inbound DHT reachability is not expected; this does not affect scraping.
 - `concurrency` in config.json controls parallel probes. Each probe may open a
   short-lived UDP socket per tracker; 16 is a safe default.
 - State and output live under the systemd StateDirectory, so they survive
-  restarts and are owned by the swarmhealth user; nginx (http) reads the 0755
-  public dir.
-- To change the served port, edit `listen` in the nginx drop-in and reload.
+  restarts and are owned by the swarmhealth user; nginx reads the 0755 public dir.

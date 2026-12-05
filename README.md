@@ -46,7 +46,15 @@ internal/source         Source interface + registry
 internal/source/httpindex  generic HTTP directory-listing source
 internal/fetch          .torrent downloader (timeout + retries)
 internal/torrentmeta    bencode decoder -> infohash/trackers/size
-internal/store          Store interface + JSON backend (SQLite/Postgres: todo)
+internal/store          Store interface + JSON and SQLite backends
 internal/health         swarm-health prober (anacrolix tracker + dht)
 internal/output         JSON + HTML renderers
+nix/module.nix          NixOS service module (used by flake.nix)
+deploy/                 systemd units, nginx drop-in, deploy guide
 ```
+
+## Deploy
+
+A Nix flake exposes the binary (`packages.<system>.swarmhealth`) and a NixOS
+module (`nixosModules.swarmhealth`). For that or the native static-binary path,
+see [deploy/README.md](deploy/README.md).
