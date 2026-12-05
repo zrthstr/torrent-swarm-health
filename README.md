@@ -21,22 +21,22 @@ to implement (on `github.com/anacrolix/torrent` and `github.com/anacrolix/dht`).
 ## Build
 
 ```
-go build -o tsh ./cmd/tsh
+go build -o swarmhealth ./cmd/swarmhealth
 ```
 
 ## Use
 
 ```
 cp config.example.json config.json   # then edit the collection URLs
-./tsh populate                        # ingest torrent metadata from the source
-./tsh scrape                          # probe swarm health (stubbed for now)
-./tsh output                          # write output/torrents.json + output/index.html
+./swarmhealth populate               # ingest torrent metadata from the source
+./swarmhealth scrape                 # probe swarm health (stubbed for now)
+./swarmhealth output                 # write output/torrents.json + output/index.html
 ```
 
 ## Layout
 
 ```
-cmd/tsh                 CLI entrypoint
+cmd/swarmhealth         CLI entrypoint
 internal/config         config loading
 internal/source         Source interface + registry
 internal/source/httpindex  generic HTTP directory-listing source

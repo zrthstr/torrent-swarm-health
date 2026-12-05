@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/zrthstr/torrent-swarm-health/internal/config"
@@ -128,27 +130,49 @@ func runScrape(ctx context.Context, cfg *config.Config, st store.Store) error {
 	if err != nil {
 		return err
 	}
-	prober := health.NewStub()
 
-	var ok, failed int
+	prober, err := health.New(health.Config{
+		TrackerTimeout: time.Duration(cfg.Health.TrackerTimeoutSec) * time.Second,
+		DHTEnabled:     cfg.Health.DHTEnabled,
+		DHTTimeout:     time.Duration(cfg.Health.DHTTimeoutSec) * time.Second,
+	})
+	if err != nil {
+		return err
+	}
+	defer prober.Close()
+
+	conc := cfg.Health.Concurrency
+	if conc < 1 {
+		conc = 1
+	}
+	sem := make(chan struct{}, conc)
+	var wg sync.WaitGroup
+	var ok, failed int64
+
 	for _, t := range torrents {
-		if err := ctx.Err(); err != nil {
+		if ctx.Err() != nil {
 			break
 		}
-		h, err := prober.Probe(ctx, t.InfoHash, t.Trackers)
-		if err != nil {
-			failed++
-			continue
-		}
-		if err := st.ApplyHealth(t.InfoHash, h); err != nil {
-			return err
-		}
-		ok++
+		wg.Add(1)
+		sem <- struct{}{}
+		go func(t store.Torrent) {
+			defer wg.Done()
+			defer func() { <-sem }()
+			h, err := prober.Probe(ctx, t.InfoHash, t.Trackers)
+			if err != nil {
+				atomic.AddInt64(&failed, 1)
+				return
+			}
+			if err := st.ApplyHealth(t.InfoHash, h); err != nil {
+				atomic.AddInt64(&failed, 1)
+				return
+			}
+			atomic.AddInt64(&ok, 1)
+		}(t)
 	}
+	wg.Wait()
+
 	fmt.Printf("scrape: %d torrents, %d updated, %d failed\n", len(torrents), ok, failed)
-	if ok == 0 && failed > 0 {
-		fmt.Printf("note: probing is stubbed; wire health.Prober on anacrolix tracker+dht\n")
-	}
 	return nil
 }
 
@@ -172,10 +196,10 @@ func runOutput(cfg *config.Config, st store.Store) error {
 }
 
 func usage() {
-	fmt.Fprint(os.Stderr, `tsh - torrent swarm health
+	fmt.Fprint(os.Stderr, `swarmhealth - torrent swarm health
 
 usage:
-  tsh [-config path] <command>
+  swarmhealth [-config path] <command>
 
 commands:
   populate   enumerate the configured source and ingest torrent metadata
