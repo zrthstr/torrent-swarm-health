@@ -65,7 +65,7 @@ func (s *Source) Enumerate(ctx context.Context) ([]source.Ref, error) {
 	return refs, nil
 }
 
-var hrefRE = regexp.MustCompile(`(?i)href\s*=\s*"([^"]+)"`)
+var hrefRE = regexp.MustCompile(`(?i)href\s*=\s*["']([^"']+)["']`)
 
 func (s *Source) enumerate(ctx context.Context, name string, c Collection) ([]source.Ref, error) {
 	base, err := url.Parse(c.URL)
