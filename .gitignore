@@ -1,0 +1,6 @@
+/tsh
+/config.json
+/data/
+/output/
+*.torrent
+*.log

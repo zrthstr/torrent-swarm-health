@@ -1,0 +1,28 @@
+{
+  "source": {
+    "type": "httpindex",
+    "params": {
+      "timeout_sec": 30,
+      "collections": {
+        "libgen": { "url": "https://libgen.li/torrents/libgen/" },
+        "fiction": { "url": "https://libgen.li/torrents/fiction/" },
+        "scimag": { "url": "https://libgen.li/torrents/scimag/" },
+        "comics": { "url": "https://libgen.li/torrents/comics/" }
+      }
+    }
+  },
+  "health": {
+    "tracker_timeout_sec": 5,
+    "dht_enabled": true,
+    "dht_timeout_sec": 15,
+    "concurrency": 8
+  },
+  "store": {
+    "type": "json",
+    "path": "data/state.json"
+  },
+  "output": {
+    "json": "output/torrents.json",
+    "html": "output/index.html"
+  }
+}
