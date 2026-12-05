@@ -99,3 +99,5 @@ func (s *JSONStore) Flush() error {
 	}
 	return os.Rename(tmp, s.path)
 }
+
+func (s *JSONStore) Close() error { return nil }

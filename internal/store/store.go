@@ -35,4 +35,5 @@ type Store interface {
 	List() ([]Torrent, error)
 	ApplyHealth(infoHash string, h Health) error
 	Flush() error
+	Close() error
 }

@@ -1,0 +1,24 @@
+[Unit]
+Description=swarmhealth enumerate source and ingest torrent metadata
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=swarmhealth
+Group=swarmhealth
+StateDirectory=swarmhealth
+StateDirectoryMode=0755
+ExecStart=/usr/local/bin/swarmhealth -config /etc/swarmhealth/config.json populate
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryMax=1G
+CPUQuota=150%

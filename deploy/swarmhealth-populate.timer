@@ -1,0 +1,10 @@
+[Unit]
+Description=swarmhealth daily populate (discover new torrents)
+
+[Timer]
+OnCalendar=daily
+RandomizedDelaySec=3600
+Persistent=true
+
+[Install]
+WantedBy=timers.target

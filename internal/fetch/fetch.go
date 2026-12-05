@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
+	"strings"
 	"time"
 )
 
@@ -29,6 +31,9 @@ func New(timeout time.Duration, retries int) *Client {
 }
 
 func (c *Client) Get(ctx context.Context, url string) ([]byte, error) {
+	if strings.HasPrefix(url, "file://") {
+		return readFile(strings.TrimPrefix(url, "file://"))
+	}
 	var lastErr error
 	for attempt := 0; attempt <= c.retries; attempt++ {
 		b, err := c.get(ctx, url)
@@ -62,4 +67,15 @@ func (c *Client) get(ctx context.Context, url string) ([]byte, error) {
 	default:
 		return nil, fmt.Errorf("unexpected status %d", resp.StatusCode)
 	}
+}
+
+func readFile(path string) ([]byte, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, ErrNotFound
+		}
+		return nil, err
+	}
+	return b, nil
 }

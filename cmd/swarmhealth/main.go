@@ -19,6 +19,7 @@ import (
 	"github.com/zrthstr/torrent-swarm-health/internal/torrentmeta"
 
 	_ "github.com/zrthstr/torrent-swarm-health/internal/source/httpindex"
+	_ "github.com/zrthstr/torrent-swarm-health/internal/source/localdir"
 )
 
 func main() {
@@ -41,6 +42,7 @@ func main() {
 	if err != nil {
 		fatal(err)
 	}
+	defer st.Close()
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
@@ -68,8 +70,10 @@ func openStore(cfg *config.Config) (store.Store, error) {
 	switch cfg.Store.Type {
 	case "json":
 		return store.OpenJSON(cfg.Store.Path)
+	case "sqlite":
+		return store.OpenSQLite(cfg.Store.Path)
 	default:
-		return nil, fmt.Errorf("unsupported store type %q (sqlite/postgres: todo)", cfg.Store.Type)
+		return nil, fmt.Errorf("unsupported store type %q (json, sqlite)", cfg.Store.Type)
 	}
 }
 
