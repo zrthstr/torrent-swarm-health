@@ -13,10 +13,13 @@ configured directory as a named collection.
 
 ## Status
 
-Walking skeleton. Wired and compiling: config → source → fetch → parse
-(infohash/trackers/size) → JSON store → JSON/HTML output. The tracker and DHT
-probing is stubbed behind the `health.Prober` interface and is the next piece
-to implement (on `github.com/anacrolix/torrent` and `github.com/anacrolix/dht`).
+Working end to end: config → source → fetch → parse (infohash/trackers/size)
+→ swarm-health probe → JSON store → JSON/HTML output. Probing uses
+`github.com/anacrolix/torrent` for concurrent UDP/HTTP tracker scraping and
+`github.com/anacrolix/dht` for a DHT swarm peer count.
+
+Remaining: a SQLite store backend (currently JSON) and health history over time
+(currently only the latest reading, keeping per-field maxima).
 
 ## Build
 
@@ -29,7 +32,7 @@ go build -o swarmhealth ./cmd/swarmhealth
 ```
 cp config.example.json config.json   # then edit the collection URLs
 ./swarmhealth populate               # ingest torrent metadata from the source
-./swarmhealth scrape                 # probe swarm health (stubbed for now)
+./swarmhealth scrape                 # probe swarm health (trackers + DHT)
 ./swarmhealth output                 # write output/torrents.json + output/index.html
 ```
 
@@ -43,6 +46,6 @@ internal/source/httpindex  generic HTTP directory-listing source
 internal/fetch          .torrent downloader (timeout + retries)
 internal/torrentmeta    bencode decoder -> infohash/trackers/size
 internal/store          Store interface + JSON backend (SQLite/Postgres: todo)
-internal/health         swarm-health prober interface (+ stub)
+internal/health         swarm-health prober (anacrolix tracker + dht)
 internal/output         JSON + HTML renderers
 ```
