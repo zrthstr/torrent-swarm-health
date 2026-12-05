@@ -12,6 +12,7 @@ type Config struct {
 	Health HealthConfig `json:"health"`
 	Store  StoreConfig  `json:"store"`
 	Output OutputConfig `json:"output"`
+	Mirror MirrorConfig `json:"mirror"`
 }
 
 type SourceConfig struct {
@@ -34,6 +35,10 @@ type StoreConfig struct {
 type OutputConfig struct {
 	JSON string `json:"json"`
 	HTML string `json:"html"`
+}
+
+type MirrorConfig struct {
+	Dir string `json:"dir"`
 }
 
 func Load(path string) (*Config, error) {

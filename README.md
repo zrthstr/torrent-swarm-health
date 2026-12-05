@@ -35,7 +35,12 @@ cp config.example.json config.json   # then edit the collection URLs
 ./swarmhealth populate               # ingest torrent metadata from the source
 ./swarmhealth scrape                 # probe swarm health (trackers + DHT)
 ./swarmhealth output                 # write output/torrents.json + output/index.html
+./swarmhealth mirror                 # download every .torrent from the source into config.mirror.dir
 ```
+
+`mirror` reuses the same source enumeration and fetcher to save every `.torrent`
+locally (skipping files already present), so a full local copy of a collection
+needs no extra tooling.
 
 ## Layout
 
@@ -49,6 +54,7 @@ internal/torrentmeta    bencode decoder -> infohash/trackers/size
 internal/store          Store interface + JSON and SQLite backends
 internal/health         swarm-health prober (anacrolix tracker + dht)
 internal/output         JSON + HTML renderers
+internal/mirror         save every enumerated .torrent to disk
 nix/module.nix          NixOS service module (used by flake.nix)
 deploy/                 systemd units, nginx drop-in, deploy guide
 ```

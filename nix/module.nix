@@ -3,10 +3,13 @@ self:
 let
   cfg = config.services.swarmhealth;
   jsonFormat = pkgs.formats.json { };
+  effectiveSettings = cfg.settings // lib.optionalAttrs cfg.mirror.enable {
+    mirror = { dir = cfg.mirror.path; };
+  };
   configFile =
     if cfg.configFile != null
     then cfg.configFile
-    else jsonFormat.generate "swarmhealth-config.json" cfg.settings;
+    else jsonFormat.generate "swarmhealth-config.json" effectiveSettings;
   hardening = {
     Type = "oneshot";
     User = cfg.user;
@@ -122,6 +125,22 @@ in
         description = "htpasswd file for basic auth; null disables auth.";
       };
     };
+
+    mirror = {
+      enable = lib.mkEnableOption "mirroring every .torrent from the source onto disk";
+
+      path = lib.mkOption {
+        type = lib.types.str;
+        default = "/var/lib/swarmhealth/mirror";
+        description = "Directory the mirror writes .torrent files into.";
+      };
+
+      schedule = lib.mkOption {
+        type = lib.types.str;
+        default = "daily";
+        description = "systemd OnCalendar for the mirror timer.";
+      };
+    };
   };
 
   config = lib.mkIf cfg.enable {
@@ -158,6 +177,15 @@ in
       };
     };
 
+    systemd.services.swarmhealth-mirror = lib.mkIf cfg.mirror.enable {
+      description = "swarmhealth mirror every .torrent from the source onto disk";
+      after = [ "network-online.target" ];
+      wants = [ "network-online.target" ];
+      serviceConfig = hardening // {
+        ExecStart = "${lib.getExe cfg.package} -config ${configFile} mirror";
+      };
+    };
+
     systemd.timers.swarmhealth-populate = {
       description = "swarmhealth populate (discover new torrents)";
       wantedBy = [ "timers.target" ];
@@ -174,6 +202,16 @@ in
       timerConfig = {
         OnCalendar = cfg.refreshSchedule;
         RandomizedDelaySec = 300;
+        Persistent = true;
+      };
+    };
+
+    systemd.timers.swarmhealth-mirror = lib.mkIf cfg.mirror.enable {
+      description = "swarmhealth mirror torrents";
+      wantedBy = [ "timers.target" ];
+      timerConfig = {
+        OnCalendar = cfg.mirror.schedule;
+        RandomizedDelaySec = 3600;
         Persistent = true;
       };
     };

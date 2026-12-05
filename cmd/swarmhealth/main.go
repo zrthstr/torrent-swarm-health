@@ -13,6 +13,7 @@ import (
 	"github.com/zrthstr/torrent-swarm-health/internal/config"
 	"github.com/zrthstr/torrent-swarm-health/internal/fetch"
 	"github.com/zrthstr/torrent-swarm-health/internal/health"
+	"github.com/zrthstr/torrent-swarm-health/internal/mirror"
 	"github.com/zrthstr/torrent-swarm-health/internal/output"
 	"github.com/zrthstr/torrent-swarm-health/internal/source"
 	"github.com/zrthstr/torrent-swarm-health/internal/store"
@@ -38,22 +39,18 @@ func main() {
 		fatal(err)
 	}
 
-	st, err := openStore(cfg)
-	if err != nil {
-		fatal(err)
-	}
-	defer st.Close()
-
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 
 	switch args[0] {
 	case "populate":
-		err = runPopulate(ctx, cfg, st)
+		err = withStore(cfg, func(st store.Store) error { return runPopulate(ctx, cfg, st) })
 	case "scrape":
-		err = runScrape(ctx, cfg, st)
+		err = withStore(cfg, func(st store.Store) error { return runScrape(ctx, cfg, st) })
 	case "output":
-		err = runOutput(cfg, st)
+		err = withStore(cfg, func(st store.Store) error { return runOutput(cfg, st) })
+	case "mirror":
+		err = runMirror(ctx, cfg)
 	default:
 		usage()
 		os.Exit(2)
@@ -61,9 +58,18 @@ func main() {
 	if err != nil {
 		fatal(err)
 	}
-	if err := st.Flush(); err != nil {
-		fatal(err)
+}
+
+func withStore(cfg *config.Config, fn func(store.Store) error) error {
+	st, err := openStore(cfg)
+	if err != nil {
+		return err
 	}
+	defer st.Close()
+	if err := fn(st); err != nil {
+		return err
+	}
+	return st.Flush()
 }
 
 func openStore(cfg *config.Config) (store.Store, error) {
@@ -193,6 +199,30 @@ func runScrape(ctx context.Context, cfg *config.Config, st store.Store) error {
 	return nil
 }
 
+func runMirror(ctx context.Context, cfg *config.Config) error {
+	if cfg.Mirror.Dir == "" {
+		return fmt.Errorf("mirror: config.mirror.dir is empty; set it to a target directory")
+	}
+	src, err := source.New(cfg.Source.Type, cfg.Source.Params)
+	if err != nil {
+		return err
+	}
+	refs, err := src.Enumerate(ctx)
+	if err != nil {
+		return err
+	}
+	fc := fetch.New(30*time.Second, 2)
+	st, err := mirror.Run(ctx, cfg.Mirror.Dir, refs, fc, func(ref source.Ref, err error) {
+		fmt.Fprintf(os.Stderr, "mirror %s: %v\n", ref.FileName, err)
+	})
+	if err != nil {
+		return err
+	}
+	fmt.Printf("mirror: %d refs, %d saved, %d skipped, %d missing, %d failed\n",
+		len(refs), st.Saved, st.Skipped, st.Missing, st.Failed)
+	return nil
+}
+
 func runOutput(cfg *config.Config, st store.Store) error {
 	torrents, err := st.List()
 	if err != nil {
@@ -243,6 +273,7 @@ commands:
   populate   enumerate the configured source and ingest torrent metadata
   scrape     probe swarm health for stored torrents and record maxima
   output     render JSON and HTML from stored state
+  mirror     download every .torrent from the source into config.mirror.dir
 
 flags:
   -config    path to config file (default "config.json")

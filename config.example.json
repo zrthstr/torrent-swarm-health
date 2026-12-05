@@ -24,5 +24,8 @@
   "output": {
     "json": "output/torrents.json",
     "html": "output/index.html"
+  },
+  "mirror": {
+    "dir": "mirror"
   }
 }

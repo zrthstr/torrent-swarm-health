@@ -57,6 +57,20 @@ StateDirectory, and (when `nginx.enable`) an nginx virtual host serving
 collections, store path, concurrency, etc. — it is rendered to `config.json` in
 the store.
 
+To also keep a full local copy of every `.torrent`, enable the mirror:
+
+```nix
+services.swarmhealth.mirror = {
+  enable = true;
+  path = "/var/lib/swarmhealth/mirror";   # on the persistent state volume
+  schedule = "daily";
+};
+```
+
+This adds a `swarmhealth-mirror` service + timer running `swarmhealth mirror`,
+which downloads every `.torrent` the source enumerates into `path` (skipping
+files already present).
+
 ### vendorHash
 
 `flake.nix` ships `vendorHash = lib.fakeHash` as a placeholder because the real
