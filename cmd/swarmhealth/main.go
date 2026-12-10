@@ -49,6 +49,8 @@ func main() {
 		err = withStore(cfg, func(st store.Store) error { return runPopulate(ctx, cfg, st) })
 	case "scrape":
 		err = withStore(cfg, func(st store.Store) error { return runScrape(ctx, cfg, st) })
+	case "daemon":
+		err = withStore(cfg, func(st store.Store) error { return runDaemon(ctx, cfg, st) })
 	case "output":
 		err = withStore(cfg, func(st store.Store) error { return runOutput(cfg, st) })
 	case "mirror":
@@ -150,22 +152,63 @@ func runPopulate(ctx context.Context, cfg *config.Config, st store.Store) error 
 	return nil
 }
 
+func newProber(cfg *config.Config) (*health.Prober, error) {
+	return health.New(health.Config{
+		TrackerTimeout: time.Duration(cfg.Health.TrackerTimeoutSec) * time.Second,
+		DHTEnabled:     cfg.Health.DHTEnabled,
+		DHTTimeout:     time.Duration(cfg.Health.DHTTimeoutSec) * time.Second,
+		DHTNodesPath:   cfg.Health.DHTNodesPath,
+	})
+}
+
 func runScrape(ctx context.Context, cfg *config.Config, st store.Store) error {
+	prober, err := newProber(cfg)
+	if err != nil {
+		return err
+	}
+	defer prober.Close()
+	return scrapeOnce(ctx, cfg, st, prober)
+}
+
+func runDaemon(ctx context.Context, cfg *config.Config, st store.Store) error {
+	prober, err := newProber(cfg)
+	if err != nil {
+		return err
+	}
+	defer prober.Close()
+
+	interval := time.Duration(cfg.Daemon.IntervalSec) * time.Second
+	for {
+		start := time.Now()
+		if err := scrapeOnce(ctx, cfg, st, prober); err != nil {
+			fmt.Fprintf(os.Stderr, "daemon scrape: %v\n", err)
+		} else if err := runOutput(cfg, st); err != nil {
+			fmt.Fprintf(os.Stderr, "daemon output: %v\n", err)
+		}
+		if err := st.Flush(); err != nil {
+			fmt.Fprintf(os.Stderr, "daemon flush: %v\n", err)
+		}
+		if n, err := prober.SaveNodes(); err == nil && n > 0 {
+			fmt.Printf("daemon: dht routing table persisted (%d nodes)\n", n)
+		}
+		wait := interval - time.Since(start)
+		if wait < 0 {
+			wait = 0
+		}
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-time.After(wait):
+		}
+	}
+}
+
+func scrapeOnce(ctx context.Context, cfg *config.Config, st store.Store, prober *health.Prober) error {
 	torrents, err := st.List()
 	if err != nil {
 		return err
 	}
 	torrents = selectForScrape(torrents, cfg.Scrape)
-
-	prober, err := health.New(health.Config{
-		TrackerTimeout: time.Duration(cfg.Health.TrackerTimeoutSec) * time.Second,
-		DHTEnabled:     cfg.Health.DHTEnabled,
-		DHTTimeout:     time.Duration(cfg.Health.DHTTimeoutSec) * time.Second,
-	})
-	if err != nil {
-		return err
-	}
-	defer prober.Close()
 
 	conc := cfg.Health.Concurrency
 	if conc < 1 {
@@ -332,6 +375,7 @@ usage:
 commands:
   populate   enumerate the configured source and ingest torrent metadata
   scrape     probe swarm health for stored torrents and record maxima
+  daemon     scrape + output on a loop, keeping one warm DHT node between cycles
   output     render JSON and HTML from stored state
   mirror     download every .torrent from the source into config.mirror.dir
 

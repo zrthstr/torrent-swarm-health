@@ -19,16 +19,18 @@ type Config struct {
 	TrackerTimeout time.Duration
 	DHTEnabled     bool
 	DHTTimeout     time.Duration
+	DHTNodesPath   string
 }
 
 type Prober struct {
 	trackerTimeout time.Duration
 	dhtTimeout     time.Duration
 	dht            *dht.Server
+	dhtNodesPath   string
 }
 
 func New(cfg Config) (*Prober, error) {
-	p := &Prober{trackerTimeout: cfg.TrackerTimeout, dhtTimeout: cfg.DHTTimeout}
+	p := &Prober{trackerTimeout: cfg.TrackerTimeout, dhtTimeout: cfg.DHTTimeout, dhtNodesPath: cfg.DHTNodesPath}
 	if p.trackerTimeout <= 0 {
 		p.trackerTimeout = 5 * time.Second
 	}
@@ -48,12 +50,27 @@ func New(cfg Config) (*Prober, error) {
 			return nil, err
 		}
 		p.dht = s
+		if p.dhtNodesPath != "" {
+			p.dht.AddNodesFromFile(p.dhtNodesPath)
+		}
 	}
 	return p, nil
 }
 
+func (p *Prober) SaveNodes() (int, error) {
+	if p.dht == nil || p.dhtNodesPath == "" {
+		return 0, nil
+	}
+	ns := p.dht.Nodes()
+	if err := dht.WriteNodesToFile(ns, p.dhtNodesPath); err != nil {
+		return 0, err
+	}
+	return len(ns), nil
+}
+
 func (p *Prober) Close() error {
 	if p.dht != nil {
+		p.SaveNodes()
 		p.dht.Close()
 	}
 	return nil
