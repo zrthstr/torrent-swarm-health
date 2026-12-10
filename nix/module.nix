@@ -4,6 +4,10 @@ let
   cfg = config.services.swarmhealth;
   jsonFormat = pkgs.formats.json { };
   effectiveSettings = cfg.settings
+    // {
+      health = (cfg.settings.health or { }) // { dht_nodes_path = cfg.dhtNodesPath; };
+      daemon = { interval_sec = cfg.daemon.interval; };
+    }
     // lib.optionalAttrs cfg.mirror.enable {
       mirror = { dir = cfg.mirror.path; concurrency = cfg.mirror.concurrency; };
       populate = { from_mirror = cfg.populateFromMirror; };
@@ -100,7 +104,23 @@ in
     refreshSchedule = lib.mkOption {
       type = lib.types.str;
       default = "hourly";
-      description = "systemd OnCalendar for the scrape + output timer.";
+      description = "systemd OnCalendar for the scrape + output timer (ignored when daemon.enable is true).";
+    };
+
+    dhtNodesPath = lib.mkOption {
+      type = lib.types.str;
+      default = "/var/lib/swarmhealth/dht-nodes.dat";
+      description = "File the DHT routing table is persisted to and reloaded from, so scrapes start warm instead of cold-bootstrapping.";
+    };
+
+    daemon = {
+      enable = lib.mkEnableOption "running swarmhealth as a long-lived daemon (scrape + output on a loop, one warm DHT node) instead of the oneshot refresh timer";
+
+      interval = lib.mkOption {
+        type = lib.types.ints.positive;
+        default = 3600;
+        description = "Seconds between scrape+output cycles in daemon mode.";
+      };
     };
 
     populateSchedule = lib.mkOption {
@@ -214,6 +234,19 @@ in
       };
     };
 
+    systemd.services.swarmhealth-daemon = lib.mkIf cfg.daemon.enable {
+      description = "swarmhealth daemon (scrape + output loop, warm persistent DHT)";
+      after = [ "network-online.target" ];
+      wants = [ "network-online.target" ];
+      wantedBy = [ "multi-user.target" ];
+      serviceConfig = hardening // {
+        Type = "simple";
+        Restart = "always";
+        RestartSec = 30;
+        ExecStart = "${lib.getExe cfg.package} -config ${configFile} daemon";
+      };
+    };
+
     systemd.services.swarmhealth-mirror = lib.mkIf cfg.mirror.enable {
       description = "swarmhealth mirror every .torrent from the source onto disk";
       after = [ "network-online.target" ];
@@ -233,7 +266,7 @@ in
       };
     };
 
-    systemd.timers.swarmhealth-refresh = {
+    systemd.timers.swarmhealth-refresh = lib.mkIf (!cfg.daemon.enable) {
       description = "swarmhealth refresh (scrape + output)";
       wantedBy = [ "timers.target" ];
       timerConfig = {
