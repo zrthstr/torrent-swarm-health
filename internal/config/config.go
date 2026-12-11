@@ -42,8 +42,9 @@ type StoreConfig struct {
 }
 
 type OutputConfig struct {
-	JSON string `json:"json"`
-	HTML string `json:"html"`
+	JSON       string `json:"json"`
+	HTML       string `json:"html"`
+	Prometheus string `json:"prometheus"`
 }
 
 type MirrorConfig struct {

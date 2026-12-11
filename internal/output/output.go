@@ -2,9 +2,12 @@ package output
 
 import (
 	"encoding/json"
+	"fmt"
 	"html/template"
 	"os"
 	"path/filepath"
+	"sort"
+	"strings"
 	"time"
 
 	"github.com/zrthstr/torrent-swarm-health/internal/store"
@@ -39,6 +42,62 @@ func WriteJSON(path string, rows []Row) error {
 		return err
 	}
 	return os.WriteFile(path, b, 0o644)
+}
+
+func WritePrometheus(path string, rows []Row) error {
+	if err := ensureDir(path); err != nil {
+		return err
+	}
+
+	type agg struct{ known, scraped, alive, seeders int }
+	byColl := map[string]*agg{}
+	for _, r := range rows {
+		a := byColl[r.Collection]
+		if a == nil {
+			a = &agg{}
+			byColl[r.Collection] = a
+		}
+		a.known++
+		if !r.LastScraped.IsZero() {
+			a.scraped++
+		}
+		if r.Seeders > 0 {
+			a.alive++
+		}
+		a.seeders += r.Seeders
+	}
+
+	colls := make([]string, 0, len(byColl))
+	for c := range byColl {
+		colls = append(colls, c)
+	}
+	sort.Strings(colls)
+
+	var b strings.Builder
+	gauge := func(name, help string, val func(*agg) int) {
+		fmt.Fprintf(&b, "# HELP %s %s\n# TYPE %s gauge\n", name, help, name)
+		for _, c := range colls {
+			fmt.Fprintf(&b, "%s{collection=%s} %d\n", name, quoteLabel(c), val(byColl[c]))
+		}
+	}
+
+	gauge("swarmhealth_torrents_known", "Torrents known, per collection.", func(a *agg) int { return a.known })
+	gauge("swarmhealth_torrents_scraped", "Torrents scraped at least once, per collection.", func(a *agg) int { return a.scraped })
+	gauge("swarmhealth_torrents_alive", "Torrents with seeders greater than zero, per collection.", func(a *agg) int { return a.alive })
+	gauge("swarmhealth_seeders", "Sum of recorded max seeders, per collection.", func(a *agg) int { return a.seeders })
+
+	fmt.Fprintf(&b, "# HELP swarmhealth_last_output_timestamp_seconds Unix time of the last output write.\n# TYPE swarmhealth_last_output_timestamp_seconds gauge\nswarmhealth_last_output_timestamp_seconds %d\n", time.Now().Unix())
+
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, []byte(b.String()), 0o644); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}
+
+func quoteLabel(s string) string {
+	r := strings.NewReplacer(`\`, `\\`, `"`, `\"`, "\n", `\n`)
+	return `"` + r.Replace(s) + `"`
 }
 
 func WriteHTML(path string, rows []Row) error {

@@ -350,6 +350,11 @@ func runOutput(cfg *config.Config, st store.Store) error {
 			return err
 		}
 	}
+	if cfg.Output.Prometheus != "" {
+		if err := output.WritePrometheus(cfg.Output.Prometheus, rows); err != nil {
+			return err
+		}
+	}
 	fmt.Printf("output: %d torrents written\n", len(rows))
 	return nil
 }
