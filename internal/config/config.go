@@ -24,11 +24,12 @@ type SourceConfig struct {
 }
 
 type HealthConfig struct {
-	TrackerTimeoutSec int    `json:"tracker_timeout_sec"`
-	DHTEnabled        bool   `json:"dht_enabled"`
-	DHTTimeoutSec     int    `json:"dht_timeout_sec"`
-	Concurrency       int    `json:"concurrency"`
-	DHTNodesPath      string `json:"dht_nodes_path"`
+	TrackerTimeoutSec  int    `json:"tracker_timeout_sec"`
+	DHTEnabled         bool   `json:"dht_enabled"`
+	DHTTimeoutSec      int    `json:"dht_timeout_sec"`
+	Concurrency        int    `json:"concurrency"`
+	TrackerConcurrency int    `json:"tracker_concurrency"`
+	DHTNodesPath       string `json:"dht_nodes_path"`
 }
 
 type DaemonConfig struct {
@@ -86,6 +87,9 @@ func (c *Config) applyDefaults() {
 	}
 	if c.Health.Concurrency == 0 {
 		c.Health.Concurrency = 8
+	}
+	if c.Health.TrackerConcurrency == 0 {
+		c.Health.TrackerConcurrency = 16
 	}
 	if c.Mirror.Concurrency == 0 {
 		c.Mirror.Concurrency = 8

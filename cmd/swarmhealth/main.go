@@ -8,8 +8,6 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
-	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/zrthstr/torrent-swarm-health/internal/config"
@@ -210,36 +208,26 @@ func scrapeOnce(ctx context.Context, cfg *config.Config, st store.Store, prober 
 	}
 	torrents = selectForScrape(torrents, cfg.Scrape)
 
-	conc := cfg.Health.Concurrency
-	if conc < 1 {
-		conc = 1
+	refs := make([]health.TorrentRef, len(torrents))
+	for i, t := range torrents {
+		refs[i] = health.TorrentRef{InfoHash: t.InfoHash, Trackers: t.Trackers}
 	}
-	sem := make(chan struct{}, conc)
-	var wg sync.WaitGroup
-	var ok, failed int64
 
+	res := prober.ProbeBatch(ctx, refs, cfg.Health.TrackerConcurrency, cfg.Health.Concurrency)
+
+	var ok, failed int
 	for _, t := range torrents {
-		if ctx.Err() != nil {
-			break
+		h, present := res[t.InfoHash]
+		if !present {
+			failed++
+			continue
 		}
-		wg.Add(1)
-		sem <- struct{}{}
-		go func(t store.Torrent) {
-			defer wg.Done()
-			defer func() { <-sem }()
-			h, err := prober.Probe(ctx, t.InfoHash, t.Trackers)
-			if err != nil {
-				atomic.AddInt64(&failed, 1)
-				return
-			}
-			if err := st.ApplyHealth(t.InfoHash, h); err != nil {
-				atomic.AddInt64(&failed, 1)
-				return
-			}
-			atomic.AddInt64(&ok, 1)
-		}(t)
+		if err := st.ApplyHealth(t.InfoHash, h); err != nil {
+			failed++
+			continue
+		}
+		ok++
 	}
-	wg.Wait()
 
 	fmt.Printf("scrape: %d torrents, %d updated, %d failed\n", len(torrents), ok, failed)
 	return nil
