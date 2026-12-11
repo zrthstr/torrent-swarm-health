@@ -1,10 +1,12 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/zrthstr/torrent-swarm-health/internal/config"
 	"github.com/zrthstr/torrent-swarm-health/internal/store"
@@ -77,5 +79,38 @@ func TestMirrorLocaldirParams(t *testing.T) {
 	}
 	if _, err := mirrorLocaldirParams(filepath.Join(dir, "does-not-exist")); err == nil {
 		t.Error("missing dir should error")
+	}
+}
+
+func TestRunDaemonStopsOnCancelledContext(t *testing.T) {
+	dir := t.TempDir()
+	cfg := &config.Config{
+		Health: config.HealthConfig{Concurrency: 4, TrackerConcurrency: 4, TrackerTimeoutSec: 1, DHTTimeoutSec: 1},
+		Store:  config.StoreConfig{Type: "json", Path: filepath.Join(dir, "state.json")},
+		Output: config.OutputConfig{JSON: filepath.Join(dir, "out.json")},
+		Daemon: config.DaemonConfig{IntervalSec: 3600},
+	}
+	st, err := store.OpenJSON(cfg.Store.Path)
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	defer st.Close()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	done := make(chan error, 1)
+	go func() { done <- runDaemon(ctx, cfg, st) }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("runDaemon returned %v, want nil", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("runDaemon did not return on cancelled context")
+	}
+
+	if _, err := os.Stat(cfg.Output.JSON); !os.IsNotExist(err) {
+		t.Errorf("output written during shutdown (stat err=%v)", err)
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"syscall"
 	"time"
 
 	"github.com/zrthstr/torrent-swarm-health/internal/config"
@@ -39,7 +40,7 @@ func main() {
 		fatal(err)
 	}
 
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
 	switch args[0] {
@@ -180,8 +181,13 @@ func runDaemon(ctx context.Context, cfg *config.Config, st store.Store) error {
 		start := time.Now()
 		if err := scrapeOnce(ctx, cfg, st, prober); err != nil {
 			fmt.Fprintf(os.Stderr, "daemon scrape: %v\n", err)
-		} else if err := runOutput(cfg, st); err != nil {
-			fmt.Fprintf(os.Stderr, "daemon output: %v\n", err)
+		} else if ctx.Err() == nil {
+			if err := runOutput(cfg, st); err != nil {
+				fmt.Fprintf(os.Stderr, "daemon output: %v\n", err)
+			}
+		}
+		if ctx.Err() != nil {
+			return nil
 		}
 		if err := st.Flush(); err != nil {
 			fmt.Fprintf(os.Stderr, "daemon flush: %v\n", err)
@@ -190,8 +196,8 @@ func runDaemon(ctx context.Context, cfg *config.Config, st store.Store) error {
 			fmt.Printf("daemon: dht routing table persisted (%d nodes)\n", n)
 		}
 		wait := interval - time.Since(start)
-		if wait < 0 {
-			wait = 0
+		if wait < minDaemonWait {
+			wait = minDaemonWait
 		}
 		select {
 		case <-ctx.Done():
@@ -200,6 +206,8 @@ func runDaemon(ctx context.Context, cfg *config.Config, st store.Store) error {
 		}
 	}
 }
+
+const minDaemonWait = 30 * time.Second
 
 func scrapeOnce(ctx context.Context, cfg *config.Config, st store.Store, prober *health.Prober) error {
 	torrents, err := st.List()

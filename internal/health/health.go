@@ -3,7 +3,9 @@ package health
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -175,6 +177,11 @@ func (p *Prober) ProbeBatch(ctx context.Context, refs []TorrentRef, trackerConc,
 			go func(u string, hexes []string) {
 				defer wg.Done()
 				defer func() { <-sem }()
+				defer func() {
+					if r := recover(); r != nil {
+						fmt.Fprintf(os.Stderr, "health: tracker %s recovered: %v\n", u, r)
+					}
+				}()
 				p.batchScrape(ctx, u, hexes, ihOf, mergeTracker)
 			}(u, hexes)
 		}
@@ -196,6 +203,11 @@ func (p *Prober) ProbeBatch(ctx context.Context, refs []TorrentRef, trackerConc,
 				go func(hex string) {
 					defer wg.Done()
 					defer func() { <-sem }()
+					defer func() {
+						if rec := recover(); rec != nil {
+							fmt.Fprintf(os.Stderr, "health: dht %s recovered: %v\n", hex, rec)
+						}
+					}()
 					if n, err := p.dhtPeers(ctx, ihOf[hex]); err == nil {
 						mergeDHT(hex, n)
 					}
