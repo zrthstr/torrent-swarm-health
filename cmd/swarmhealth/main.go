@@ -223,19 +223,11 @@ func scrapeOnce(ctx context.Context, cfg *config.Config, st store.Store, prober 
 
 	res := prober.ProbeBatch(ctx, refs, cfg.Health.TrackerConcurrency, cfg.Health.Concurrency)
 
-	var ok, failed int
-	for _, t := range torrents {
-		h, present := res[t.InfoHash]
-		if !present {
-			failed++
-			continue
-		}
-		if err := st.ApplyHealth(t.InfoHash, h); err != nil {
-			failed++
-			continue
-		}
-		ok++
+	ok, err := st.ApplyHealthBatch(res)
+	if err != nil {
+		return err
 	}
+	failed := len(torrents) - ok
 
 	fmt.Printf("scrape: %d torrents, %d updated, %d failed\n", len(torrents), ok, failed)
 	return nil
@@ -327,23 +319,26 @@ func runOutput(cfg *config.Config, st store.Store) error {
 	if err != nil {
 		return err
 	}
-	hist, _ := st.(store.Historian)
+	var histAll map[string][]store.Health
+	if hist, ok := st.(store.Historian); ok {
+		if h, err := hist.AllHistory(40); err == nil {
+			histAll = h
+		}
+	}
 
 	rows := make([]output.Row, 0, len(torrents))
 	for _, t := range torrents {
 		row := output.Row{Torrent: t}
-		if hist != nil {
-			if samples, err := hist.History(t.InfoHash, 40); err == nil && len(samples) > 0 {
-				seeders := make([]int, 0, len(samples))
-				for _, s := range samples {
-					row.History = append(row.History, output.HistPoint{
-						At: s.At, Seeders: s.Seeders, Leechers: s.Leechers,
-						Completed: s.Completed, DHTPeers: s.DHTPeers,
-					})
-					seeders = append(seeders, s.Seeders)
-				}
-				row.Sparkline = output.Sparkline(seeders)
+		if samples := histAll[t.InfoHash]; len(samples) > 0 {
+			seeders := make([]int, 0, len(samples))
+			for _, s := range samples {
+				row.History = append(row.History, output.HistPoint{
+					At: s.At, Seeders: s.Seeders, Leechers: s.Leechers,
+					Completed: s.Completed, DHTPeers: s.DHTPeers,
+				})
+				seeders = append(seeders, s.Seeders)
 			}
+			row.Sparkline = output.Sparkline(seeders)
 		}
 		rows = append(rows, row)
 	}

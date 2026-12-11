@@ -81,6 +81,27 @@ func (s *JSONStore) ApplyHealth(infoHash string, h Health) error {
 	return nil
 }
 
+func (s *JSONStore) ApplyHealthBatch(hs map[string]Health) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	applied := 0
+	for ih, h := range hs {
+		t, ok := s.data[ih]
+		if !ok {
+			continue
+		}
+		t.Seeders = max(t.Seeders, h.Seeders)
+		t.Leechers = max(t.Leechers, h.Leechers)
+		t.Completed = max(t.Completed, h.Completed)
+		t.DHTPeers = max(t.DHTPeers, h.DHTPeers)
+		t.LastScraped = h.At
+		t.ScrapeSuccessCount++
+		s.data[ih] = t
+		applied++
+	}
+	return applied, nil
+}
+
 func (s *JSONStore) Flush() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
