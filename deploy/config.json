@@ -15,7 +15,8 @@
     "tracker_timeout_sec": 5,
     "dht_enabled": true,
     "dht_timeout_sec": 15,
-    "concurrency": 16
+    "concurrency": 16,
+    "tracker_concurrency": 16
   },
   "store": {
     "type": "sqlite",
@@ -23,6 +24,7 @@
   },
   "output": {
     "json": "/var/lib/swarmhealth/public/torrents.json",
-    "html": "/var/lib/swarmhealth/public/index.html"
+    "html": "/var/lib/swarmhealth/public/index.html",
+    "prometheus": "/var/lib/node_exporter/textfile_collector/swarmhealth.prom"
   }
 }
