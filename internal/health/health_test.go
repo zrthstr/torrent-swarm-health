@@ -96,3 +96,33 @@ func TestProbeBatchNoTrackersNoDHT(t *testing.T) {
 		t.Fatalf("got %d results, want 0", len(res))
 	}
 }
+
+func TestProbeBatchDHTPoolCompletes(t *testing.T) {
+	p, err := New(Config{DHTEnabled: true, DHTTimeout: 150 * time.Millisecond, TrackerTimeout: 150 * time.Millisecond})
+	if err != nil {
+		t.Skipf("dht server unavailable in sandbox: %v", err)
+	}
+	defer p.Close()
+
+	refs := make([]TorrentRef, 5)
+	for i := range refs {
+		refs[i] = TorrentRef{InfoHash: fmt.Sprintf("%040x", i+1)}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	done := make(chan map[string]int, 1)
+	go func() {
+		res := p.ProbeBatch(ctx, refs, 2, 3)
+		m := map[string]int{}
+		for k, v := range res {
+			m[k] = v.DHTPeers
+		}
+		done <- m
+	}()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("ProbeBatch with DHT pool did not complete")
+	}
+}

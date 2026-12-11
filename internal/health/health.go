@@ -192,33 +192,43 @@ func (p *Prober) ProbeBatch(ctx context.Context, refs []TorrentRef, trackerConc,
 		top.Add(1)
 		go func() {
 			defer top.Done()
-			sem := make(chan struct{}, dhtConc)
+			jobs := make(chan string)
 			var wg sync.WaitGroup
-			for _, r := range refs {
-				if ctx.Err() != nil {
-					break
-				}
+			for i := 0; i < dhtConc; i++ {
 				wg.Add(1)
-				sem <- struct{}{}
-				go func(hex string) {
+				go func() {
 					defer wg.Done()
-					defer func() { <-sem }()
-					defer func() {
-						if rec := recover(); rec != nil {
-							fmt.Fprintf(os.Stderr, "health: dht %s recovered: %v\n", hex, rec)
-						}
-					}()
-					if n, err := p.dhtPeers(ctx, ihOf[hex]); err == nil {
-						mergeDHT(hex, n)
+					for hex := range jobs {
+						p.dhtOne(ctx, hex, ihOf[hex], mergeDHT)
 					}
-				}(r.InfoHash)
+				}()
 			}
+		feed:
+			for _, r := range refs {
+				select {
+				case <-ctx.Done():
+					break feed
+				case jobs <- r.InfoHash:
+				}
+			}
+			close(jobs)
 			wg.Wait()
 		}()
 	}
 
 	top.Wait()
 	return res
+}
+
+func (p *Prober) dhtOne(ctx context.Context, hex string, ih infohash.T, merge func(string, int)) {
+	defer func() {
+		if rec := recover(); rec != nil {
+			fmt.Fprintf(os.Stderr, "health: dht %s recovered: %v\n", hex, rec)
+		}
+	}()
+	if n, err := p.dhtPeers(ctx, ih); err == nil {
+		merge(hex, n)
+	}
 }
 
 func (p *Prober) batchScrape(ctx context.Context, url string, hexes []string, ihOf map[string]infohash.T, merge func(string, int, int, int)) {
