@@ -34,10 +34,12 @@ type Store interface {
 	UpsertTorrent(t Torrent) error
 	List() ([]Torrent, error)
 	ApplyHealth(infoHash string, h Health) error
+	ApplyHealthBatch(hs map[string]Health) (int, error)
 	Flush() error
 	Close() error
 }
 
 type Historian interface {
 	History(infoHash string, limit int) ([]Health, error)
+	AllHistory(perInfohashLimit int) (map[string][]Health, error)
 }

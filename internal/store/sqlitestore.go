@@ -150,6 +150,100 @@ VALUES (?, ?, ?, ?, ?, ?)`,
 	return tx.Commit()
 }
 
+func (s *SQLiteStore) ApplyHealthBatch(hs map[string]Health) (int, error) {
+	if len(hs) == 0 {
+		return 0, nil
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+
+	upd, err := tx.Prepare(`
+UPDATE torrent SET
+	seeders=max(seeders, ?),
+	leechers=max(leechers, ?),
+	completed=max(completed, ?),
+	dht_peers=max(dht_peers, ?),
+	last_scraped=?,
+	scrape_success_count=scrape_success_count+1
+WHERE infohash=?`)
+	if err != nil {
+		return 0, err
+	}
+	defer upd.Close()
+
+	ins, err := tx.Prepare(`
+INSERT INTO sample (infohash, at, seeders, leechers, completed, dht_peers)
+VALUES (?, ?, ?, ?, ?, ?)`)
+	if err != nil {
+		return 0, err
+	}
+	defer ins.Close()
+
+	applied := 0
+	for ih, h := range hs {
+		at := h.At.UTC().Format(time.RFC3339)
+		res, err := upd.Exec(h.Seeders, h.Leechers, h.Completed, h.DHTPeers, at, ih)
+		if err != nil {
+			return 0, err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			continue
+		}
+		if _, err := ins.Exec(ih, at, h.Seeders, h.Leechers, h.Completed, h.DHTPeers); err != nil {
+			return 0, err
+		}
+		applied++
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	return applied, nil
+}
+
+func (s *SQLiteStore) AllHistory(perInfohashLimit int) (map[string][]Health, error) {
+	rows, err := s.db.Query(`SELECT infohash, at, seeders, leechers, completed, dht_peers FROM sample ORDER BY infohash ASC, at ASC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	out := map[string][]Health{}
+	var cur string
+	var buf []Health
+	flush := func() {
+		if cur == "" {
+			return
+		}
+		if perInfohashLimit > 0 && len(buf) > perInfohashLimit {
+			buf = buf[len(buf)-perInfohashLimit:]
+		}
+		cp := make([]Health, len(buf))
+		copy(cp, buf)
+		out[cur] = cp
+	}
+	for rows.Next() {
+		var ih, at string
+		var h Health
+		if err := rows.Scan(&ih, &at, &h.Seeders, &h.Leechers, &h.Completed, &h.DHTPeers); err != nil {
+			return nil, err
+		}
+		if ts, err := time.Parse(time.RFC3339, at); err == nil {
+			h.At = ts
+		}
+		if ih != cur {
+			flush()
+			cur = ih
+			buf = buf[:0]
+		}
+		buf = append(buf, h)
+	}
+	flush()
+	return out, rows.Err()
+}
+
 func (s *SQLiteStore) History(infoHash string, limit int) ([]Health, error) {
 	q := `SELECT at, seeders, leechers, completed, dht_peers FROM sample WHERE infohash=? ORDER BY at ASC`
 	args := []any{infoHash}

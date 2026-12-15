@@ -8,8 +8,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
-	"sync"
-	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/zrthstr/torrent-swarm-health/internal/config"
@@ -41,7 +40,7 @@ func main() {
 		fatal(err)
 	}
 
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
 	switch args[0] {
@@ -49,6 +48,8 @@ func main() {
 		err = withStore(cfg, func(st store.Store) error { return runPopulate(ctx, cfg, st) })
 	case "scrape":
 		err = withStore(cfg, func(st store.Store) error { return runScrape(ctx, cfg, st) })
+	case "daemon":
+		err = withStore(cfg, func(st store.Store) error { return runDaemon(ctx, cfg, st) })
 	case "output":
 		err = withStore(cfg, func(st store.Store) error { return runOutput(cfg, st) })
 	case "mirror":
@@ -150,53 +151,83 @@ func runPopulate(ctx context.Context, cfg *config.Config, st store.Store) error 
 	return nil
 }
 
+func newProber(cfg *config.Config) (*health.Prober, error) {
+	return health.New(health.Config{
+		TrackerTimeout: time.Duration(cfg.Health.TrackerTimeoutSec) * time.Second,
+		DHTEnabled:     cfg.Health.DHTEnabled,
+		DHTTimeout:     time.Duration(cfg.Health.DHTTimeoutSec) * time.Second,
+		DHTNodesPath:   cfg.Health.DHTNodesPath,
+	})
+}
+
 func runScrape(ctx context.Context, cfg *config.Config, st store.Store) error {
+	prober, err := newProber(cfg)
+	if err != nil {
+		return err
+	}
+	defer prober.Close()
+	return scrapeOnce(ctx, cfg, st, prober)
+}
+
+func runDaemon(ctx context.Context, cfg *config.Config, st store.Store) error {
+	prober, err := newProber(cfg)
+	if err != nil {
+		return err
+	}
+	defer prober.Close()
+
+	interval := time.Duration(cfg.Daemon.IntervalSec) * time.Second
+	for {
+		start := time.Now()
+		if err := scrapeOnce(ctx, cfg, st, prober); err != nil {
+			fmt.Fprintf(os.Stderr, "daemon scrape: %v\n", err)
+		} else if ctx.Err() == nil {
+			if err := runOutput(cfg, st); err != nil {
+				fmt.Fprintf(os.Stderr, "daemon output: %v\n", err)
+			}
+		}
+		if ctx.Err() != nil {
+			return nil
+		}
+		if err := st.Flush(); err != nil {
+			fmt.Fprintf(os.Stderr, "daemon flush: %v\n", err)
+		}
+		if n, err := prober.SaveNodes(); err == nil && n > 0 {
+			fmt.Printf("daemon: dht routing table persisted (%d nodes)\n", n)
+		}
+		wait := interval - time.Since(start)
+		if wait < minDaemonWait {
+			wait = minDaemonWait
+		}
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-time.After(wait):
+		}
+	}
+}
+
+const minDaemonWait = 30 * time.Second
+
+func scrapeOnce(ctx context.Context, cfg *config.Config, st store.Store, prober *health.Prober) error {
 	torrents, err := st.List()
 	if err != nil {
 		return err
 	}
 	torrents = selectForScrape(torrents, cfg.Scrape)
 
-	prober, err := health.New(health.Config{
-		TrackerTimeout: time.Duration(cfg.Health.TrackerTimeoutSec) * time.Second,
-		DHTEnabled:     cfg.Health.DHTEnabled,
-		DHTTimeout:     time.Duration(cfg.Health.DHTTimeoutSec) * time.Second,
-	})
+	refs := make([]health.TorrentRef, len(torrents))
+	for i, t := range torrents {
+		refs[i] = health.TorrentRef{InfoHash: t.InfoHash, Trackers: t.Trackers}
+	}
+
+	res := prober.ProbeBatch(ctx, refs, cfg.Health.TrackerConcurrency, cfg.Health.Concurrency)
+
+	ok, err := st.ApplyHealthBatch(res)
 	if err != nil {
 		return err
 	}
-	defer prober.Close()
-
-	conc := cfg.Health.Concurrency
-	if conc < 1 {
-		conc = 1
-	}
-	sem := make(chan struct{}, conc)
-	var wg sync.WaitGroup
-	var ok, failed int64
-
-	for _, t := range torrents {
-		if ctx.Err() != nil {
-			break
-		}
-		wg.Add(1)
-		sem <- struct{}{}
-		go func(t store.Torrent) {
-			defer wg.Done()
-			defer func() { <-sem }()
-			h, err := prober.Probe(ctx, t.InfoHash, t.Trackers)
-			if err != nil {
-				atomic.AddInt64(&failed, 1)
-				return
-			}
-			if err := st.ApplyHealth(t.InfoHash, h); err != nil {
-				atomic.AddInt64(&failed, 1)
-				return
-			}
-			atomic.AddInt64(&ok, 1)
-		}(t)
-	}
-	wg.Wait()
+	failed := len(torrents) - ok
 
 	fmt.Printf("scrape: %d torrents, %d updated, %d failed\n", len(torrents), ok, failed)
 	return nil
@@ -288,23 +319,26 @@ func runOutput(cfg *config.Config, st store.Store) error {
 	if err != nil {
 		return err
 	}
-	hist, _ := st.(store.Historian)
+	var histAll map[string][]store.Health
+	if hist, ok := st.(store.Historian); ok {
+		if h, err := hist.AllHistory(40); err == nil {
+			histAll = h
+		}
+	}
 
 	rows := make([]output.Row, 0, len(torrents))
 	for _, t := range torrents {
 		row := output.Row{Torrent: t}
-		if hist != nil {
-			if samples, err := hist.History(t.InfoHash, 40); err == nil && len(samples) > 0 {
-				seeders := make([]int, 0, len(samples))
-				for _, s := range samples {
-					row.History = append(row.History, output.HistPoint{
-						At: s.At, Seeders: s.Seeders, Leechers: s.Leechers,
-						Completed: s.Completed, DHTPeers: s.DHTPeers,
-					})
-					seeders = append(seeders, s.Seeders)
-				}
-				row.Sparkline = output.Sparkline(seeders)
+		if samples := histAll[t.InfoHash]; len(samples) > 0 {
+			seeders := make([]int, 0, len(samples))
+			for _, s := range samples {
+				row.History = append(row.History, output.HistPoint{
+					At: s.At, Seeders: s.Seeders, Leechers: s.Leechers,
+					Completed: s.Completed, DHTPeers: s.DHTPeers,
+				})
+				seeders = append(seeders, s.Seeders)
 			}
+			row.Sparkline = output.Sparkline(seeders)
 		}
 		rows = append(rows, row)
 	}
@@ -316,6 +350,11 @@ func runOutput(cfg *config.Config, st store.Store) error {
 	}
 	if cfg.Output.HTML != "" {
 		if err := output.WriteHTML(cfg.Output.HTML, rows); err != nil {
+			return err
+		}
+	}
+	if cfg.Output.Prometheus != "" {
+		if err := output.WritePrometheus(cfg.Output.Prometheus, rows); err != nil {
 			return err
 		}
 	}
@@ -332,6 +371,7 @@ usage:
 commands:
   populate   enumerate the configured source and ingest torrent metadata
   scrape     probe swarm health for stored torrents and record maxima
+  daemon     scrape + output on a loop, keeping one warm DHT node between cycles
   output     render JSON and HTML from stored state
   mirror     download every .torrent from the source into config.mirror.dir
 

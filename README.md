@@ -57,6 +57,21 @@ the collections once, then feed the DB from that local copy:
    torrent while health is probed over just a subset.
 4. `output` — render.
 
+### Metrics (Prometheus)
+
+Set `output.prometheus` to a path and each `output` (and each `daemon` cycle)
+writes a Prometheus textfile there — atomically, via a temp file plus rename —
+for the node_exporter textfile collector to expose. It carries per-collection
+gauges `swarmhealth_torrents_{known,scraped,alive}` and `swarmhealth_seeders`,
+plus `swarmhealth_last_output_timestamp_seconds` for staleness alerting. Point
+it at the collector directory, e.g.
+`/var/lib/node_exporter/textfile_collector/swarmhealth.prom`.
+
+`scrape` probes trackers and DHT in parallel: tracker scrapes are grouped per
+tracker and batched (up to 70 infohashes per request over one reused
+connection), while a full DHT pass runs concurrently. `health.concurrency` sizes
+the DHT workers and `health.tracker_concurrency` the parallel trackers.
+
 ## Layout
 
 ```

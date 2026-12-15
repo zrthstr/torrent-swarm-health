@@ -15,6 +15,7 @@ type Config struct {
 	Mirror   MirrorConfig   `json:"mirror"`
 	Populate PopulateConfig `json:"populate"`
 	Scrape   ScrapeConfig   `json:"scrape"`
+	Daemon   DaemonConfig   `json:"daemon"`
 }
 
 type SourceConfig struct {
@@ -23,10 +24,16 @@ type SourceConfig struct {
 }
 
 type HealthConfig struct {
-	TrackerTimeoutSec int  `json:"tracker_timeout_sec"`
-	DHTEnabled        bool `json:"dht_enabled"`
-	DHTTimeoutSec     int  `json:"dht_timeout_sec"`
-	Concurrency       int  `json:"concurrency"`
+	TrackerTimeoutSec  int    `json:"tracker_timeout_sec"`
+	DHTEnabled         bool   `json:"dht_enabled"`
+	DHTTimeoutSec      int    `json:"dht_timeout_sec"`
+	Concurrency        int    `json:"concurrency"`
+	TrackerConcurrency int    `json:"tracker_concurrency"`
+	DHTNodesPath       string `json:"dht_nodes_path"`
+}
+
+type DaemonConfig struct {
+	IntervalSec int `json:"interval_sec"`
 }
 
 type StoreConfig struct {
@@ -35,8 +42,9 @@ type StoreConfig struct {
 }
 
 type OutputConfig struct {
-	JSON string `json:"json"`
-	HTML string `json:"html"`
+	JSON       string `json:"json"`
+	HTML       string `json:"html"`
+	Prometheus string `json:"prometheus"`
 }
 
 type MirrorConfig struct {
@@ -81,8 +89,14 @@ func (c *Config) applyDefaults() {
 	if c.Health.Concurrency == 0 {
 		c.Health.Concurrency = 8
 	}
+	if c.Health.TrackerConcurrency == 0 {
+		c.Health.TrackerConcurrency = 16
+	}
 	if c.Mirror.Concurrency == 0 {
 		c.Mirror.Concurrency = 8
+	}
+	if c.Daemon.IntervalSec == 0 {
+		c.Daemon.IntervalSec = 3600
 	}
 	if c.Store.Type == "" {
 		c.Store.Type = "json"
